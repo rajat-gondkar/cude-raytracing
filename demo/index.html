@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CUDA Path Tracer</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><radialGradient id='g' cx='.35' cy='.3'><stop offset='0' stop-color='%23fff'/><stop offset='.5' stop-color='%23257de0'/><stop offset='1' stop-color='%230e3d7e'/></radialGradient></defs><circle cx='16' cy='16' r='14' fill='url(%23g)'/></svg>">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div class="brand"><span class="logo"></span>smallpt · CUDA</div>
+    <nav class="tabs">
+      <a href="#overview" data-page="overview">Overview</a>
+      <a href="#render" data-page="render">Render studio</a>
+      <a href="#benchmark" data-page="benchmark">Benchmark</a>
+      <a href="#findings" data-page="findings">Findings</a>
+    </nav>
+    <div class="top-right">
+      <span class="pill" id="statusPill"><span class="dot"></span><span>Connecting…</span></span>
+      <button class="icon-btn" id="themeBtn" title="Toggle light / dark">◐</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="card banner" id="offlineBanner">
+    <b>Viewing in offline mode.</b> The findings work as-is, but to render live on your GPU start the demo server:
+    double-click <code>run_demo.bat</code> (Windows) or run <code>python demo/server.py</code>, then open the link it prints.
+  </div>
+
+  <!-- ================================================================ OVERVIEW -->
+  <section class="page" id="page-overview">
+    <div class="hero">
+      <div>
+        <div class="kicker">GPU acceleration of ray tracing</div>
+        <h1>Path tracing a Cornell box, 37× faster on the GPU</h1>
+        <p class="lede">A CUDA port of <i>smallpt</i>, Kevin Beason's 99-line global-illumination renderer.
+          Every pixel becomes a GPU thread that fires hundreds of random light paths through a scene of spheres,
+          bouncing off diffuse walls, mirrors and glass until the image converges.</p>
+        <div class="btn-row">
+          <a class="btn primary" href="#render">Render it live →</a>
+          <a class="btn" href="#findings">See the findings</a>
+        </div>
+      </div>
+      <div class="hero-img">
+        <img src="assets/reference.jpg" alt="Reference render of the Cornell box scene at 25,000 samples per pixel: a mirror sphere and a glass sphere in a room with a red left wall and a blue right wall">
+        <span class="cap">Reference image · 25,000 samples per pixel</span>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-top:28px">
+      <div class="card stat"><div class="v">37.5<small>×</small></div><div class="l">peak speedup over the OpenMP CPU renderer (2000 spp)</div></div>
+      <div class="card stat"><div class="v">3.09<small>s</small></div><div class="l">for 1100 spp at MSE 51.28, meeting the &lt; 5 s / MSE &lt; 52 goal</div></div>
+      <div class="card stat"><div class="v">−18<small>%</small></div><div class="l">kernel time from three profiler-guided optimizations</div></div>
+      <div class="card stat"><div class="v">99.99<small>%</small></div><div class="l">L1 hit rate after removing the stack (from 64%)</div></div>
+    </div>
+
+    <div class="section-head">
+      <div class="kicker">How it works</div>
+      <h2>One thread per pixel</h2>
+      <p>Ray tracing is embarrassingly parallel: each pixel's light paths are independent. The hard part is that paths
+        have very different lengths (a ray that hits glass may bounce many more times than one that hits a wall), so
+        threads in a warp diverge and the work is unevenly balanced.</p>
+    </div>
+    <div class="pipeline">
+      <div class="step"><b>Load the scene</b>Spheres (radius, position, emission, colour, material) are read from <code>input.txt</code> and copied to GPU memory.</div>
+      <div class="step"><b>Launch a 2-D grid</b>32×16-thread blocks tile the 1024×768 image: 786,432 threads, one per pixel.</div>
+      <div class="step"><b>Sample</b>Each thread shoots spp/4 jittered rays through each of its 2×2 sub-pixels, using a cuRAND generator.</div>
+      <div class="step"><b>Trace</b><code>radiance()</code> follows each path iteratively: diffuse, mirror or glass bounce, Russian roulette after 5 bounces.</div>
+      <div class="step"><b>Resolve</b>Sub-pixel averages are clamped, gamma-corrected and written as a PPM image.</div>
+    </div>
+
+    <div class="grid-2" style="margin-top:18px">
+      <div class="card">
+        <h3>What the original project did</h3>
+        <ul class="ticks">
+          <li>Ported the recursive CPU path tracer to a CUDA kernel (recursion → iteration, <code>erand48</code> → cuRAND).</li>
+          <li>Profiled with Nsight Compute and applied three optimizations: stack-free radiance loop, FP64 → FP32 where safe, 32×16 blocks.</li>
+          <li>Reached 3.09 s at 1100 spp with MSE 51.28 against the 25k-spp reference.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What this Windows-ready version adds</h3>
+        <ul class="ticks">
+          <li><b>Watchdog-safe launches</b>: rendering is split into ~200 ms kernel launches, so Windows never kills the driver (TDR).</li>
+          <li><b>FP32 "fast" kernel</b> for GeForce/RTX laptops, where FP64 runs at 1/64 speed, with a precision-safe sphere test.</li>
+          <li><b>Per-pixel RNG option</b> that removes the horizontal streaks caused by per-row seeding.</li>
+          <li>A portable CPU baseline, built-in MSE and this demo: no Python packages needed.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================ RENDER -->
+  <section class="page" id="page-render">
+    <div class="section-head" style="margin-top:4px">
+      <div class="kicker">Render studio</div>
+      <h2>Render on this machine</h2>
+      <p>Pick an engine and a sample count, then render. On the classic scene the result is scored against the 25k-spp
+        reference. Drag the slider on the image to compare.</p>
+    </div>
+    <div class="studio">
+      <div class="card controls">
+        <div class="group">
+          <label class="h">Engine</label>
+          <div class="seg" id="engineSeg">
+            <button data-v="gpu" class="on">GPU<small>CUDA</small></button>
+            <button data-v="cpu">CPU<small>OpenMP</small></button>
+          </div>
+        </div>
+        <div class="group" id="kernelGroup">
+          <label class="h">GPU kernel</label>
+          <div class="seg" id="kernelSeg">
+            <button data-v="report" class="on">Report<small>FP64, as published</small></button>
+            <button data-v="fast">Fast<small>FP32</small></button>
+          </div>
+          <div class="hint" id="kernelHint"></div>
+        </div>
+        <div class="group" id="rngGroup">
+          <label class="h">Random seeds</label>
+          <div class="seg" id="rngSeg">
+            <button data-v="row" class="on">Per row<small>original</small></button>
+            <button data-v="pixel">Per pixel<small>no streaks</small></button>
+          </div>
+        </div>
+        <div class="group">
+          <label class="h" for="sppInput">Samples per pixel</label>
+          <div class="chips" id="sppChips"></div>
+          <div class="row" style="margin-top:8px"><input type="number" id="sppInput" min="4" max="100000" step="4" value="200"></div>
+        </div>
+        <div class="group">
+          <label class="h" for="sceneSelect">Scene</label>
+          <select id="sceneSelect"></select>
+          <div class="hint" id="sceneHint"></div>
+          <details style="margin-top:8px" id="sceneEditor">
+            <summary class="small muted" style="cursor:pointer">Edit scene file</summary>
+            <p class="hint">One sphere per line: <code>radius, x, y, z, emission r g b, colour r g b, DIFF|SPEC|REFR</code>. Max 16 spheres.</p>
+            <textarea id="sceneText" spellcheck="false"></textarea>
+            <button class="btn small" id="sceneReset" style="margin-top:6px">Reset to preset</button>
+          </details>
+        </div>
+        <div class="group"><div class="estimate" id="estimate">–</div></div>
+        <button class="btn primary big" id="renderBtn">Render</button>
+        <button class="btn danger big" id="cancelBtn" style="display:none;margin-top:8px">Cancel</button>
+      </div>
+
+      <div class="stack">
+        <div class="card viewer">
+          <div class="viewer-bar">
+            <span class="title" id="viewTitle">No render yet</span>
+            <span class="spacer"></span>
+            <label class="small muted" for="compareSelect">Compare with</label>
+            <select id="compareSelect" style="width:auto;min-width:180px"></select>
+            <button class="btn small" id="zoomBtn" title="Show actual pixels">1:1 pixels</button>
+          </div>
+          <div class="progress"><div id="progressBar"></div></div>
+          <div class="stage" id="stage">
+            <div class="empty" id="stageEmpty">Your render appears here.<br>Try GPU · 200 spp on the classic scene.</div>
+          </div>
+          <div class="metrics" id="metrics">
+            <div><div class="k">Render time</div><div class="v" id="mTime">–</div><div class="s" id="mTotal">&nbsp;</div></div>
+            <div><div class="k">Throughput</div><div class="v" id="mRate">–</div><div class="s">million samples / s</div></div>
+            <div><div class="k">MSE (course)</div><div class="v" id="mMse">–</div><div class="s">target &lt; 52</div></div>
+            <div><div class="k">True MSE</div><div class="v" id="mTrue">–</div><div class="s" id="mPsnr">&nbsp;</div></div>
+            <div><div class="k">Device</div><div class="v small" id="mDevice" style="font-size:.9rem">–</div><div class="s" id="mKernel">&nbsp;</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px">
+            <h3 style="margin:0">Run history</h3>
+            <button class="btn small danger" id="clearRuns">Clear all</button>
+          </div>
+          <div class="history" id="history"><p class="muted small">Renders you make are kept here (stored in <code>demo/runs</code>).</p></div>
+          <details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Renderer log</summary><pre class="log" id="log"></pre></details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================= BENCHMARK -->
+  <section class="page" id="page-benchmark">
+    <div class="section-head" style="margin-top:4px">
+      <div class="kicker">Benchmark</div>
+      <h2>Reproduce the speedup on your hardware</h2>
+      <p>Runs the classic scene at several sample counts on each engine and plots time, speedup and error. Your results
+        are drawn solid; the report's published numbers are drawn dashed for comparison.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Engines</h3>
+        <div class="chips" id="benchEngines">
+          <button class="chip on" data-v="gpu-report">GPU · report (FP64)</button>
+          <button class="chip on" data-v="gpu-fast">GPU · fast (FP32)</button>
+          <button class="chip on" data-v="cpu">CPU · OpenMP</button>
+        </div>
+        <h3 style="margin-top:16px">Samples per pixel</h3>
+        <div class="chips" id="benchSpp"></div>
+        <p class="hint small muted" style="margin-top:8px">The CPU is capped at the spp you tick under <b>CPU up to</b> because it is slow
+          (the report's CPU needed 98 s for 1000 spp).</p>
+        <div class="row small"><label for="cpuCap" class="muted">CPU up to</label>
+          <select id="cpuCap" style="width:auto"><option>40</option><option selected>200</option><option>1000</option><option>2000</option><option>5000</option></select> spp</div>
+      </div>
+      <div class="card">
+        <h3>Plan</h3>
+        <div id="benchPlan" class="small muted"></div>
+        <div class="estimate" id="benchEstimate" style="margin:12px 0">–</div>
+        <button class="btn primary big" id="benchBtn">Run benchmark</button>
+        <div class="progress" style="margin-top:12px;border-radius:2px"><div id="benchBar"></div></div>
+        <p class="small muted" id="benchStatus" style="margin-top:8px"></p>
+      </div>
+    </div>
+    <div class="grid-2" style="margin-top:18px">
+      <div class="card"><h3>Render time vs samples per pixel</h3><p class="small muted">Log–log. Lower is better.</p><div id="chBenchTime"></div></div>
+      <div class="card"><h3>GPU speedup over CPU</h3><p class="small muted">At each sample count measured on both engines.</p><div id="chBenchSpeedup"></div></div>
+    </div>
+    <div class="grid-2" style="margin-top:18px">
+      <div class="card"><h3>Error vs time</h3><p class="small muted">Course MSE (the project's metric) against render time; goal is below the red line.</p><div id="chBenchMse"></div></div>
+      <div class="card"><h3>Results</h3><div style="overflow:auto"><table class="data" id="benchTable"></table></div></div>
+    </div>
+  </section>
+
+  <!-- ============================================================== FINDINGS -->
+  <section class="page" id="page-findings">
+    <div class="section-head" style="margin-top:4px">
+      <div class="kicker">Findings</div>
+      <h2>What the project measured</h2>
+      <p>Published results from the original project (Nsight Compute profiles at 1000 spp), followed by four new
+        observations made while making the code run on Windows laptops.</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card"><h3>CPU vs GPU render time</h3><p class="small muted">Seconds, log scale. The GPU's fixed start-up cost dominates at 8 spp; above ~1000 spp the speedup settles near 37×.</p><div id="chTime"></div></div>
+      <div class="card"><h3>Speedup of the optimized GPU kernel</h3><p class="small muted">CPU time ÷ GPU time.</p><div id="chSpeedup"></div></div>
+    </div>
+
+    <div class="section-head"><div class="kicker">Optimization</div><h2>Three profiler-guided steps</h2>
+      <p>The baseline kernel kept a per-thread stack for the path, which spilled to local memory and made it memory-bound.
+        Replacing it with two running accumulators (colour and throughput) moved the bottleneck to compute.</p></div>
+    <div class="grid-2">
+      <div class="card"><h3>Kernel time after each step</h3><p class="small muted">Seconds at 1000 spp.</p><div id="chSteps"></div></div>
+      <div class="card"><h3>Where the GPU spends its time</h3><p class="small muted">"Speed of light": % of peak SM vs memory throughput.</p><div id="chSol"></div></div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <h3>Nsight Compute: baseline vs optimized</h3>
+      <div style="overflow:auto"><table class="data" id="nsightTable"></table></div>
+      <p class="small muted" style="margin-top:10px">Theoretical occupancy stays at 25% (110+ registers per thread), so warps per scheduler barely change.
+        The gain comes from warps no longer stalling on instruction fetch and local memory.</p>
+    </div>
+
+    <div class="section-head"><div class="kicker">Accuracy</div><h2>Noise vs. time</h2>
+      <p>Monte-Carlo noise falls roughly with the square root of the sample count. The project's goal was an error
+        below 52 in under 5 s: 1100 spp reached 51.28 in 3.09 s.</p></div>
+    <div class="grid-2">
+      <div class="card"><h3>Error vs render time</h3><p class="small muted">Values read off the report's figure (approximate). Hover points for spp.</p><div id="chMse"></div></div>
+      <div class="card"><h3>Renders from the report</h3><div class="gallery" id="gallery"></div></div>
+    </div>
+
+    <div class="section-head"><div class="kicker">New findings</div><h2>What porting to Windows uncovered</h2></div>
+    <div class="stack">
+      <div class="card finding">
+        <div>
+          <div class="num">Finding 1</div>
+          <h3>Per-row seeding makes horizontal streaks</h3>
+          <p>The kernel seeds cuRAND with <code>curand_init(y*y*y, 0, 0)</code>: the seed depends only on the row, so all
+            1024 pixels in a row draw <i>the same</i> random numbers and make identical decisions. The CPU version also seeds
+            per row, but its generator advances from pixel to pixel, so it doesn't streak.</p>
+          <p class="callout">The fix seeds each pixel independently (a hashed pixel index). Per-pixel error stays the same, but the
+            noise turns into fine grain instead of streaks. Toggle <b>Random seeds</b> in the render studio to see it.</p>
+        </div>
+        <div class="crops">
+          <figure><img src="assets/crop_gpu_rowseed_40spp.png" alt="Crop of the report's 40 spp GPU render showing horizontal streak noise"><figcaption><b>GPU, per-row seeds</b><br><span class="muted">report image, 40 spp</span></figcaption></figure>
+          <figure><img src="assets/crop_cpu_40spp.png" alt="Crop of the CPU 40 spp render with fine-grained noise"><figcaption><b>CPU baseline</b><br><span class="muted">40 spp</span></figcaption></figure>
+          <figure><img src="assets/crop_pixelseed_40spp.png" alt="Crop of the fast kernel with per-pixel seeds, fine-grained noise"><figcaption><b>Per-pixel seeds</b><br><span class="muted">FP32 kernel code, 40 spp*</span></figcaption></figure>
+        </div>
+      </div>
+
+      <div class="card finding">
+        <div>
+          <div class="num">Finding 2</div>
+          <h3>The "MSE" metric wraps around at 256</h3>
+          <p><code>evaluate.py</code> subtracted and squared two <code>uint8</code> numpy arrays. Both operations overflow
+            modulo 256, so a pixel that is off by 16 scores 0 and one off by 15 scores 225. The metric saturates near 100 for
+            noisy images and is not a mean squared error.</p>
+          <p class="callout warn">The project's numbers (target 52, result 51.28) are on this "course" scale. Both renderers now
+            report the course metric for comparability <i>and</i> the true MSE / PSNR.</p>
+        </div>
+        <div>
+          <div id="chWrap"></div>
+          <table class="data" id="mseTable" style="margin-top:12px"></table>
+        </div>
+      </div>
+
+      <div class="card finding">
+        <div>
+          <div class="num">Finding 3</div>
+          <h3>Laptop GPUs need an FP32 kernel</h3>
+          <p>The published kernel does most of its math in <code>double</code>. Data-centre GPUs run FP64 at ½ (V100) or
+            1/32 (T4) of FP32 speed; GeForce / RTX laptop GPUs such as the RTX 3050 Ti run it at <b>1/64</b>.</p>
+          <p>A naïve float port breaks, though. The walls are spheres of radius 100,000, and the textbook intersection subtracts
+            numbers around 10<sup>10</sup>, so float hit distances are off by up to a whole unit (blocky ceiling artifacts).
+            The fast kernel stores each sphere relative to a point on its surface near the camera, which removes the
+            cancellation.</p>
+          <p class="callout">At 200 spp the FP32 and FP64 kernels agree: course MSE 85.46 vs 85.47, true MSE 585.6 vs 585.4.</p>
+        </div>
+        <div>
+          <table class="data" id="precTable"></table>
+          <p class="small muted" style="margin-top:8px">Largest hit-distance error of FP32 vs FP64 over 200,000 random rays per sphere (scene units; the room is ~100 wide).</p>
+        </div>
+      </div>
+
+      <div class="card finding">
+        <div>
+          <div class="num">Finding 4</div>
+          <h3>Long kernels get killed on Windows</h3>
+          <p>On Windows, a GPU that drives a display is reset by the driver watchdog (TDR) if one kernel runs for more than ~2 s.
+            The original single launch takes several seconds even on a server GPU, and much longer on a laptop.</p>
+          <p class="callout">The renderer now splits the work into launches of ~200 ms each. It measures the first launch and sizes the
+            following ones to match. Each thread's cuRAND state is kept in GPU memory between launches, so the image is
+            identical to a single launch.</p>
+        </div>
+        <div class="small">
+          <pre class="log" style="max-height:none">render_chunk&lt;&lt;&lt;grid, block&gt;&gt;&gt;(…, k0, k1)
+  // step k = sample (k % samps) of sub-pixel (k / samps)
+  // per-launch time ≈ target (default 200 ms)
+  // curandState saved in global memory
+  // per-sub-pixel radiance accumulated in global memory
+finalize&lt;&lt;&lt;grid, block&gt;&gt;&gt;  // clamp + average 2×2 sub-pixels</pre>
+          <p class="muted" style="margin-top:8px">Pass <code>--target-ms</code> to tune it; the GPU status pill shows whether the watchdog is active on your GPU.</p>
+        </div>
+      </div>
+      <p class="small muted">* Image computed by this repository's CUDA kernel code compiled for the CPU during porting (no GPU was
+        available); its random generator differs from cuRAND. Render on your GPU with <b>Per pixel</b> seeds to see the real thing.</p>
+    </div>
+
+    <div class="section-head"><div class="kicker">Original figures</div><h2>Charts from the report</h2></div>
+    <div class="gallery" id="reportFigures"></div>
+  </section>
+</main>
+
+<div class="lightbox" id="lightbox"><div><img alt=""><p></p></div></div>
+<footer>smallpt by Kevin Beason (MIT licence) · CUDA port and report by the original project authors · Windows port &amp; demo additions</footer>
+
+<script src="data.js"></script>
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

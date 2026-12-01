@@ -1,0 +1,18 @@
+# build output
+bin/
+build/
+smallpt/build/
+*.obj
+*.exp
+*.lib
+*.pdb
+
+# renders
+demo/runs/
+image.ppm
+image-cuda.ppm
+*.bmp
+!demo/assets/**
+
+__pycache__/
+.DS_Store

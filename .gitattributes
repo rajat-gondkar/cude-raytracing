@@ -1,0 +1,6 @@
+# Windows batch files must keep CRLF line endings
+*.bat text eol=crlf
+*.sh text eol=lf
+*.ppm binary
+*.png binary
+*.jpg binary

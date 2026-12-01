@@ -88,4 +88,4 @@ On Kaggle (T4 GPU), upload and run `kaggle_gpu_check.ipynb`.
 | "unsupported Microsoft Visual Studio version" | `build.bat` retries automatically; if it still fails, use VS 2022 |
 | Display flickers or the driver resets during a render | run with a lower launch time: `--target-ms 100` |
 | `python` not found | install Python from python.org and tick "Add to PATH" |
-| Port 8765 is busy | close the other demo window, or restart the PC |
+| Port 8765 is busy | the server picks the next free port automatically; use the URL it prints |

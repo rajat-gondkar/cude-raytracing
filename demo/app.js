@@ -350,12 +350,10 @@
 
   function fillMetrics(r) {
     const set = (id, v) => { $(id).textContent = v; };
-    if (!r) { ["#mTime", "#mRate", "#mMse", "#mTrue", "#mDevice"].forEach((i) => set(i, "–")); return; }
+    if (!r) { ["#mTime", "#mRate", "#mTrue", "#mDevice"].forEach((i) => set(i, "–")); return; }
     set("#mTime", fmtDur(r.kernel_s));
     $("#mTotal").textContent = r.engine === "gpu" ? `${fmtDur(r.total_s)} incl. setup · ${r.launches} launches` : "wall clock";
     set("#mRate", fmt(r.msamples_per_s));
-    set("#mMse", r.mse_course == null ? "n/a" : r.mse_course.toFixed(2));
-    $("#mMse").style.color = r.mse_course == null ? "" : r.mse_course < 52 ? "var(--good)" : "";
     set("#mTrue", r.mse_true == null ? "n/a" : fmt(r.mse_true));
     $("#mPsnr").textContent = r.psnr_db == null ? "only for the classic scene" : `PSNR ${r.psnr_db.toFixed(2)} dB`;
     set("#mDevice", r.device || "–");
@@ -375,7 +373,7 @@
       d.dataset.id = r.id;
       const badge = r.engine === "cpu" ? `<span class="badge cpu">CPU</span>` : r.kernel === "fast" ? `<span class="badge fast">FP32</span>` : `<span class="badge gpu">FP64</span>`;
       d.innerHTML = `<img loading="lazy" src="${imgUrl(r)}" alt=""><div class="meta">${badge}<b>${r.spp} spp</b> · ${fmtDur(r.kernel_s)}<br>
-        <span class="muted">${sceneName(r.scene)}${r.mse_course != null ? " · MSE " + r.mse_course.toFixed(1) : ""}</span></div>`;
+        <span class="muted">${sceneName(r.scene)}</span></div>`;
       d.addEventListener("click", () => { showRun(r); window.scrollTo({ top: 0, behavior: "smooth" }); });
       h.appendChild(d);
     }
@@ -464,8 +462,6 @@
     if (mine.report.length) series.push({ name: "GPU FP64 (yours)", color: "--series-1", points: mine.report.map((r) => ({ x: r.spp, y: t(r), tip: `${r.spp} spp: ${fmtDur(t(r))}<br>${fmt(r.msamples_per_s)} Msamples/s` })) });
     if (mine.fast.length) series.push({ name: "GPU FP32 (yours)", color: "--series-3", points: mine.fast.map((r) => ({ x: r.spp, y: t(r), tip: `${r.spp} spp: ${fmtDur(t(r))}<br>${fmt(r.msamples_per_s)} Msamples/s` })) });
     if (mine.cpu.length) series.push({ name: "CPU (yours)", color: "--series-2", points: mine.cpu.map((r) => ({ x: r.spp, y: t(r), tip: `${r.spp} spp: ${fmtDur(t(r))}<br>${r.device}` })) });
-    series.push({ name: "GPU (report)", color: "--series-1", dash: true, points: R.spp.map((s, i) => ({ x: s, y: R.gpuOptimized[i], tip: `${s} spp: ${R.gpuOptimized[i]} s (published)` })) });
-    series.push({ name: "CPU (report)", color: "--series-2", dash: true, points: R.spp.map((s, i) => ({ x: s, y: R.cpu[i], tip: `${s} spp: ${R.cpu[i]} s (published)` })) });
     C.line($("#chBenchTime"), { series, xLog: true, yLog: true, xLabel: "samples per pixel", yLabel: "seconds", xName: "spp", yName: "seconds", xTicks: [8, 40, 200, 1000, 5000], height: 300 });
 
     // speedup
@@ -476,7 +472,6 @@
     const sp = (m, s) => (m.has(s) ? cpuBy.get(s) / m.get(s) : null);
     const pubIdx = (s) => R.spp.indexOf(s);
     const spSeries = [
-      { name: "Published (report GPU)", color: "--series-1", dim: true, values: spps.map((s) => (pubIdx(s) >= 0 ? R.speedupOptimized[pubIdx(s)] : null)) },
       { name: `${gpuName} FP64`, color: "--series-1", values: spps.map((s) => sp(rep, s)) },
       { name: `${gpuName} FP32`, color: "--series-3", values: spps.map((s) => sp(fast, s)) },
     ].filter((s) => s.values.some((v) => v != null));
@@ -492,15 +487,14 @@
     mk(mine.report, "GPU FP64 (yours)", "--series-1");
     mk(mine.fast, "GPU FP32 (yours)", "--series-3");
     mk(mine.cpu, "CPU (yours)", "--series-2");
-    mseS.push({ name: "Report GPU (approx.)", color: "--series-1", dash: true, points: R.mseCurve.map((p) => ({ x: Math.max(p.t, 0.05), y: p.mse, tip: `${p.spp} spp · ≈${p.t} s · MSE ≈${p.mse}` })) });
     C.line($("#chBenchMse"), { series: mseS, xLog: true, xLabel: "seconds", yLabel: "course MSE", xName: "seconds", yName: "MSE", yMin: 0, refLines: [{ y: 52, label: "goal < 52" }], height: 300, table: false });
 
     // table
     const rows = [...mine.report, ...mine.fast, ...mine.cpu].sort((a, b) => a.spp - b.spp || engineKey(a).localeCompare(engineKey(b)));
     $("#benchTable").innerHTML = rows.length
-      ? `<thead><tr><th>Engine</th><th>spp</th><th>Time</th><th>Msamples/s</th><th>Course MSE</th><th>True MSE</th><th>vs CPU</th></tr></thead><tbody>` +
+      ? `<thead><tr><th>Engine</th><th>spp</th><th>Time</th><th>Msamples/s</th><th>True MSE</th><th>vs CPU</th></tr></thead><tbody>` +
         rows.map((r) => { const s = r.engine !== "cpu" && cpuBy.has(r.spp) ? (cpuBy.get(r.spp) / t(r)).toFixed(1) + "×" : "–";
-          return `<tr><td>${r.engine === "cpu" ? "CPU" : "GPU " + (r.kernel === "fast" ? "FP32" : "FP64")}</td><td>${r.spp}</td><td>${fmtDur(t(r))}</td><td>${fmt(r.msamples_per_s)}</td><td>${r.mse_course == null ? "–" : r.mse_course.toFixed(2)}</td><td>${r.mse_true == null ? "–" : fmt(r.mse_true)}</td><td>${s}</td></tr>`; }).join("") + "</tbody>"
+          return `<tr><td>${r.engine === "cpu" ? "CPU" : "GPU " + (r.kernel === "fast" ? "FP32" : "FP64")}</td><td>${r.spp}</td><td>${fmtDur(t(r))}</td><td>${fmt(r.msamples_per_s)}</td><td>${r.mse_true == null ? "–" : fmt(r.mse_true)}</td><td>${s}</td></tr>`; }).join("") + "</tbody>"
       : `<tbody><tr><td class="muted">No benchmark results yet.</td></tr></tbody>`;
   }
 
@@ -518,20 +512,6 @@
       categories: R.spp.map((s) => String(s)), xLabel: "samples per pixel", xName: "spp", yLabel: "speedup (×)", height: 300,
       series: [{ name: "Optimized GPU vs CPU", color: "--series-1", values: R.speedupOptimized }],
       valueFmt: (v) => v.toFixed(1) + "×",
-    });
-    C.bars($("#chSteps"), {
-      categories: R.steps.map((s) => s.short), yLabel: "seconds", xName: "step", height: 280,
-      series: [{ name: "Kernel time", color: "--series-1", values: R.steps.map((s) => s.time),
-        labels: R.steps.map((s, i) => i ? `${s.time} s (${(((s.time - R.steps[i - 1].time) / R.steps[i - 1].time) * 100).toFixed(1)}%)` : `${s.time} s`) }],
-      valueFmt: (v) => v + " s", annotate: (ci) => R.steps[ci].name,
-    });
-    C.bars($("#chSol"), {
-      categories: R.steps.map((s) => s.short), yLabel: "% of peak", xName: "step", height: 280,
-      series: [
-        { name: "SM (compute)", color: "--series-1", values: R.steps.map((s) => s.sm) },
-        { name: "Memory", color: "--series-3", values: R.steps.map((s) => s.mem) },
-      ],
-      valueFmt: (v) => v.toFixed(0) + "%",
     });
     // nsight table
     let html = `<thead><tr><th>Metric</th><th>Baseline</th><th>Optimized</th><th>Change</th></tr></thead><tbody>`;
@@ -558,18 +538,6 @@
     });
     // gallery
     $("#gallery").innerHTML = R.spp.map((s) => `<figure><img loading="lazy" src="assets/report/spp_${s}.jpg" alt="Report render at ${s} samples per pixel" data-cap="GPU render from the report, ${s} samples per pixel"><figcaption>${s} spp</figcaption></figure>`).join("");
-    // wrap-around chart
-    const pts = [];
-    for (let d = 0; d <= 40; d++) pts.push({ x: d, y: (d * d) % 256, tip: `|difference| = ${d}<br>counted as ${(d * d) % 256} (true: ${d * d})` });
-    C.line($("#chWrap"), {
-      xLabel: "pixel difference |a − b| (0–255 scale)", yLabel: "value added to 'MSE'", xName: "difference", yName: "counted", height: 230, table: false,
-      series: [{ name: "evaluate.py (uint8)", color: "--series-2", points: pts }],
-    });
-    $("#mseTable").innerHTML = `<thead><tr><th>spp</th><th>Course MSE</th><th>True MSE</th><th>Source</th></tr></thead><tbody>` +
-      R.portMse.map((r) => `<tr><td>${r.spp}</td><td>${r.course.toFixed(2)}</td><td>${fmt(r.trueMse)}</td><td>${r.src}</td></tr>`).join("") +
-      `</tbody>`;
-    $("#precTable").innerHTML = `<thead><tr><th>Sphere</th><th>Naïve FP32</th><th>Anchored FP32</th></tr></thead><tbody>` +
-      R.precision.map((r) => `<tr><td>${r.sphere}</td><td>${r.naive}</td><td>${r.anchored}</td></tr>`).join("") + `</tbody>`;
     const figs = [
       ["chart_cpu_vs_gpu_speedup.png", "Speedup with CUDA (baseline kernel)"],
       ["chart_speed_of_light.png", "GPU utilization (Nsight): optimized (blue) vs baseline (brown)"],

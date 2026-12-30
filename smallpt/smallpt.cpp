@@ -128,6 +128,11 @@ Vec radiance(const Ray &r, int depth, unsigned short *Xi) {
       nl = n.dot(r.d) < 0 ? n : n * -1, f = obj.c;
   double p = f.x > f.y && f.x > f.z ? f.x : f.y > f.z ? f.y : f.z;  // max refl
 
+  // Safety cap: Russian roulette alone lets near-mirror paths (p ~ 0.999)
+  // recurse thousands of levels deep, which overflows the thread stack
+  // (Windows exit code 0xC00000FD) at higher sample counts.
+  if (depth >= 64) return obj.e;
+
   if (++depth > 5) {
     if (pt_erand48(Xi) < p)
       f = f * (1 / p);

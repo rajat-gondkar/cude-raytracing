@@ -16,3 +16,4 @@ image-cuda.ppm
 
 __pycache__/
 .DS_Store
+.venv/

@@ -162,7 +162,6 @@
           <div class="metrics" id="metrics">
             <div><div class="k">Render time</div><div class="v" id="mTime">–</div><div class="s" id="mTotal">&nbsp;</div></div>
             <div><div class="k">Throughput</div><div class="v" id="mRate">–</div><div class="s">million samples / s</div></div>
-            <div><div class="k">MSE (course)</div><div class="v" id="mMse">–</div><div class="s">target &lt; 52</div></div>
             <div><div class="k">True MSE</div><div class="v" id="mTrue">–</div><div class="s" id="mPsnr">&nbsp;</div></div>
             <div><div class="k">Device</div><div class="v small" id="mDevice" style="font-size:.9rem">–</div><div class="s" id="mKernel">&nbsp;</div></div>
           </div>
@@ -238,10 +237,6 @@
     <div class="section-head"><div class="kicker">Optimization</div><h2>Three profiler-guided steps</h2>
       <p>The baseline kernel kept a per-thread stack for the path, which spilled to local memory and made it memory-bound.
         Replacing it with two running accumulators (colour and throughput) moved the bottleneck to compute.</p></div>
-    <div class="grid-2">
-      <div class="card"><h3>Kernel time after each step</h3><p class="small muted">Seconds at 1000 spp.</p><div id="chSteps"></div></div>
-      <div class="card"><h3>Where the GPU spends its time</h3><p class="small muted">"Speed of light": % of peak SM vs memory throughput.</p><div id="chSol"></div></div>
-    </div>
     <div class="card" style="margin-top:18px">
       <h3>Nsight Compute: baseline vs optimized</h3>
       <div style="overflow:auto"><table class="data" id="nsightTable"></table></div>
@@ -254,84 +249,7 @@
         below 52 in under 5 s: 1100 spp reached 51.28 in 3.09 s.</p></div>
     <div class="grid-2">
       <div class="card"><h3>Error vs render time</h3><p class="small muted">Values read off the report's figure (approximate). Hover points for spp.</p><div id="chMse"></div></div>
-      <div class="card"><h3>Renders from the report</h3><div class="gallery" id="gallery"></div></div>
-    </div>
-
-    <div class="section-head"><div class="kicker">New findings</div><h2>What porting to Windows uncovered</h2></div>
-    <div class="stack">
-      <div class="card finding">
-        <div>
-          <div class="num">Finding 1</div>
-          <h3>Per-row seeding makes horizontal streaks</h3>
-          <p>The kernel seeds cuRAND with <code>curand_init(y*y*y, 0, 0)</code>: the seed depends only on the row, so all
-            1024 pixels in a row draw <i>the same</i> random numbers and make identical decisions. The CPU version also seeds
-            per row, but its generator advances from pixel to pixel, so it doesn't streak.</p>
-          <p class="callout">The fix seeds each pixel independently (a hashed pixel index). Per-pixel error stays the same, but the
-            noise turns into fine grain instead of streaks. Toggle <b>Random seeds</b> in the render studio to see it.</p>
-        </div>
-        <div class="crops">
-          <figure><img src="assets/crop_gpu_rowseed_40spp.png" alt="Crop of the report's 40 spp GPU render showing horizontal streak noise"><figcaption><b>GPU, per-row seeds</b><br><span class="muted">report image, 40 spp</span></figcaption></figure>
-          <figure><img src="assets/crop_cpu_40spp.png" alt="Crop of the CPU 40 spp render with fine-grained noise"><figcaption><b>CPU baseline</b><br><span class="muted">40 spp</span></figcaption></figure>
-          <figure><img src="assets/crop_pixelseed_40spp.png" alt="Crop of the fast kernel with per-pixel seeds, fine-grained noise"><figcaption><b>Per-pixel seeds</b><br><span class="muted">FP32 kernel code, 40 spp*</span></figcaption></figure>
-        </div>
-      </div>
-
-      <div class="card finding">
-        <div>
-          <div class="num">Finding 2</div>
-          <h3>The "MSE" metric wraps around at 256</h3>
-          <p><code>evaluate.py</code> subtracted and squared two <code>uint8</code> numpy arrays. Both operations overflow
-            modulo 256, so a pixel that is off by 16 scores 0 and one off by 15 scores 225. The metric saturates near 100 for
-            noisy images and is not a mean squared error.</p>
-          <p class="callout warn">The project's numbers (target 52, result 51.28) are on this "course" scale. Both renderers now
-            report the course metric for comparability <i>and</i> the true MSE / PSNR.</p>
-        </div>
-        <div>
-          <div id="chWrap"></div>
-          <table class="data" id="mseTable" style="margin-top:12px"></table>
-        </div>
-      </div>
-
-      <div class="card finding">
-        <div>
-          <div class="num">Finding 3</div>
-          <h3>Laptop GPUs need an FP32 kernel</h3>
-          <p>The published kernel does most of its math in <code>double</code>. Data-centre GPUs run FP64 at ½ (V100) or
-            1/32 (T4) of FP32 speed; GeForce / RTX laptop GPUs such as the RTX 3050 Ti run it at <b>1/64</b>.</p>
-          <p>A naïve float port breaks, though. The walls are spheres of radius 100,000, and the textbook intersection subtracts
-            numbers around 10<sup>10</sup>, so float hit distances are off by up to a whole unit (blocky ceiling artifacts).
-            The fast kernel stores each sphere relative to a point on its surface near the camera, which removes the
-            cancellation.</p>
-          <p class="callout">At 200 spp the FP32 and FP64 kernels agree: course MSE 85.46 vs 85.47, true MSE 585.6 vs 585.4.</p>
-        </div>
-        <div>
-          <table class="data" id="precTable"></table>
-          <p class="small muted" style="margin-top:8px">Largest hit-distance error of FP32 vs FP64 over 200,000 random rays per sphere (scene units; the room is ~100 wide).</p>
-        </div>
-      </div>
-
-      <div class="card finding">
-        <div>
-          <div class="num">Finding 4</div>
-          <h3>Long kernels get killed on Windows</h3>
-          <p>On Windows, a GPU that drives a display is reset by the driver watchdog (TDR) if one kernel runs for more than ~2 s.
-            The original single launch takes several seconds even on a server GPU, and much longer on a laptop.</p>
-          <p class="callout">The renderer now splits the work into launches of ~200 ms each. It measures the first launch and sizes the
-            following ones to match. Each thread's cuRAND state is kept in GPU memory between launches, so the image is
-            identical to a single launch.</p>
-        </div>
-        <div class="small">
-          <pre class="log" style="max-height:none">render_chunk&lt;&lt;&lt;grid, block&gt;&gt;&gt;(…, k0, k1)
-  // step k = sample (k % samps) of sub-pixel (k / samps)
-  // per-launch time ≈ target (default 200 ms)
-  // curandState saved in global memory
-  // per-sub-pixel radiance accumulated in global memory
-finalize&lt;&lt;&lt;grid, block&gt;&gt;&gt;  // clamp + average 2×2 sub-pixels</pre>
-          <p class="muted" style="margin-top:8px">Pass <code>--target-ms</code> to tune it; the GPU status pill shows whether the watchdog is active on your GPU.</p>
-        </div>
-      </div>
-      <p class="small muted">* Image computed by this repository's CUDA kernel code compiled for the CPU during porting (no GPU was
-        available); its random generator differs from cuRAND. Render on your GPU with <b>Per pixel</b> seeds to see the real thing.</p>
+      <div class="card"><h3>Renders</h3><div class="gallery" id="gallery"></div></div>
     </div>
 
     <div class="section-head"><div class="kicker">Original figures</div><h2>Charts from the report</h2></div>
